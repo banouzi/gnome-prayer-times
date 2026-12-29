@@ -33,8 +33,8 @@ A lightweight, fully **offline** GNOME Shell extension that shows the next praye
 ### From source (GNOME 50)
 
 ```bash
-git clone <repository-url>
-cd prayer-times-extension
+git clone https://github.com/banouzi/gnome-prayer-times.git
+cd gnome-prayer-times
 ./install.sh
 ```
 
@@ -103,7 +103,7 @@ This produces `prayer-times@othmane.zip`, containing only the files needed by GN
 
 Publishing checklist:
 
-1. Bump `version` in `prayer-times@othmane/metadata.json` and set `url` to the public repository URL.
+1. Bump `version` in `prayer-times@othmane/metadata.json` (`url` already points to this repository).
 2. Run `./package.sh` and upload the generated zip.
 3. Upload `screenshot.png` (and optionally `screenshot-2.png`) as extension screenshots on the review page.
 4. Confirm the extension description, license, and Shell version (`50`) in the review form.

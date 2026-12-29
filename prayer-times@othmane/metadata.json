@@ -4,5 +4,6 @@
   "description": "Show today's prayer times in the top bar, with countdown, desktop notifications and optional adhan playback. Calculations are fully offline.",
   "shell-version": ["50"],
   "settings-schema": "org.gnome.shell.extensions.prayer-times",
+  "url": "https://github.com/banouzi/gnome-prayer-times",
   "version": 2
 }
