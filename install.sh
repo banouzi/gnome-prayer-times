@@ -3,12 +3,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UUID="prayer-times@othmane"
-STAGE="/tmp/opencode/prayer-stage"
-BUNDLE="/tmp/opencode/$UUID.zip"
-
-mkdir -p /tmp/opencode
-rm -rf "$STAGE" "$BUNDLE"
-mkdir -p "$STAGE"
+STAGE="$(mktemp -d)"
+BUNDLE="$STAGE/$UUID.zip"
+trap 'rm -rf "$STAGE"' EXIT
 
 echo "Staging and compiling GSettings schemas..."
 cp -r "$ROOT/$UUID" "$STAGE/$UUID"

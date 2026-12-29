@@ -4,12 +4,11 @@ set -euo pipefail
 # Build a clean extension bundle suitable for extensions.gnome.org submission.
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UUID="prayer-times@othmane"
-STAGE="/tmp/opencode/prayer-package"
+STAGE="$(mktemp -d)"
 OUT="$ROOT/$UUID.zip"
+trap 'rm -rf "$STAGE"' EXIT
 
-mkdir -p /tmp/opencode
-rm -rf "$STAGE" "$OUT"
-mkdir -p "$STAGE"
+rm -f "$OUT"
 cp -r "$ROOT/$UUID" "$STAGE/$UUID"
 rm -f "$STAGE/$UUID/schemas/gschemas.compiled"
 find "$STAGE/$UUID" -depth -name '.*' -exec rm -rf {} +
