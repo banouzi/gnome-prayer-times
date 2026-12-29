@@ -18,6 +18,26 @@ const ICON_NAME = 'weather-clear-night-symbolic';
 const TICK_SECONDS = 15;
 const ALERT_WINDOW_MS = 90_000;
 
+const DBUS_BUS_NAME = 'org.gnome.Shell.Extensions.PrayerTimes';
+const DBUS_OBJECT_PATH = '/org/gnome/Shell/Extensions/PrayerTimes';
+const DBUS_INTERFACE = `
+<node>
+  <interface name="org.gnome.Shell.Extensions.PrayerTimes">
+    <method name="TestNotification">
+      <arg type="b" name="shown" direction="out"/>
+    </method>
+    <method name="TestAdhan">
+      <arg type="b" name="playing" direction="out"/>
+    </method>
+    <method name="StopAdhan">
+      <arg type="b" name="stopped" direction="out"/>
+    </method>
+    <method name="IsAdhanPlaying">
+      <arg type="b" name="playing" direction="out"/>
+    </method>
+  </interface>
+</node>`;
+
 const PrayerIndicator = GObject.registerClass(
 class PrayerIndicator extends PanelMenu.Button {
     _init(extension, names) {
@@ -72,6 +92,15 @@ class PrayerIndicator extends PanelMenu.Button {
         const refreshItem = new PopupMenu.PopupMenuItem(_('Refresh'));
         refreshItem.connect('activate', () => this._extension.refresh());
         this.menu.addMenuItem(refreshItem);
+
+        this._stopItem = new PopupMenu.PopupMenuItem(_('Stop adhan'));
+        this._stopItem.connect('activate', () => this._extension.StopAdhan());
+        this._stopItem.visible = false;
+        this.menu.addMenuItem(this._stopItem);
+    }
+
+    setStopVisible(visible) {
+        this._stopItem.visible = !!visible;
     }
 
     update({label, accessibleName, header, times, currentKey, nextKey, use24h}) {
@@ -109,12 +138,32 @@ export default class PrayerTimesExtension extends Extension {
         this._fired = new Map();
         this._notificationSource = null;
         this._player = null;
+        this._adhanPlaying = false;
         this._gstReady = false;
 
         this._indicator = new PrayerIndicator(this, this._names);
         Main.panel.addToStatusArea(this.uuid, this._indicator);
 
-        this._settingsChangedId = this._settings.connect('changed', () => {
+        this._dbusNameId = Gio.bus_own_name(
+            Gio.BusType.SESSION,
+            DBUS_BUS_NAME,
+            Gio.BusNameOwnerFlags.NONE,
+            connection => {
+                try {
+                    this._dbusObject = Gio.DBusExportedObject.wrapJSObject(DBUS_INTERFACE, this);
+                    this._dbusObject.export(connection, DBUS_OBJECT_PATH);
+                } catch (error) {
+                    console.error(`Prayer Times: D-Bus export failed: ${error.message}`);
+                }
+            },
+            null,
+            () => {
+                this._dbusObject = null;
+            });
+
+        this._settingsChangedId = this._settings.connect('changed', (_settings, key) => {
+            if (key === 'adhan-volume')
+                this._applyAdhanVolume();
             if (!this._settings.get_boolean('adhan-enabled'))
                 this._stopAdhan();
             this.refresh();
@@ -128,6 +177,14 @@ export default class PrayerTimesExtension extends Extension {
     }
 
     disable() {
+        if (this._dbusNameId) {
+            Gio.bus_unown_name(this._dbusNameId);
+            this._dbusNameId = 0;
+        }
+        if (this._dbusObject) {
+            this._dbusObject.unexport();
+            this._dbusObject = null;
+        }
         if (this._timerId) {
             GLib.source_remove(this._timerId);
             this._timerId = 0;
@@ -138,6 +195,7 @@ export default class PrayerTimesExtension extends Extension {
         }
         this._stopAdhan();
         if (this._player) {
+            this._player.get_bus()?.remove_signal_watch();
             this._player.run_dispose();
             this._player = null;
         }
@@ -334,31 +392,70 @@ export default class PrayerTimesExtension extends Extension {
                 this._player = Gst.ElementFactory.make('playbin', 'prayer-adhan');
                 if (!this._player)
                     return;
-                this._player.connect('eos', () => this._stopAdhan());
-                this._player.connect('error', (_element, error) => {
+                const bus = this._player.get_bus();
+                bus.add_signal_watch();
+                bus.connect('message::eos', () => this._stopAdhan());
+                bus.connect('message::error', (_bus, message) => {
+                    const [error] = message.parse_error();
                     console.error(`Prayer Times: adhan playback failed: ${error.message}`);
                     this._stopAdhan();
                 });
             }
             this._stopAdhan();
             this._player.set_property('uri', Gio.File.new_for_path(path).get_uri());
-            this._player.set_property(
-                'volume', Math.max(0, Math.min(1, this._settings.get_double('adhan-volume'))));
+            this._applyAdhanVolume();
             this._player.set_state(Gst.State.PLAYING);
+            this._adhanPlaying = true;
+            this._syncStopItem();
         } catch (error) {
             console.error(`Prayer Times: cannot play adhan: ${error.message}`);
             this._stopAdhan();
         }
     }
 
+    _applyAdhanVolume() {
+        if (!this._player)
+            return;
+        this._player.set_property(
+            'volume', Math.max(0, Math.min(1, this._settings.get_double('adhan-volume'))));
+    }
+
     _stopAdhan() {
         if (this._player)
             this._player.set_state(Gst.State.NULL);
+        if (this._adhanPlaying) {
+            this._adhanPlaying = false;
+            this._syncStopItem();
+        }
     }
 
-    // Used by preferences for testing alerts.
-    testAlert() {
-        const use24h = this._use24h();
-        this._alert('dhuhr', new Date(), use24h);
+    _syncStopItem() {
+        if (this._indicator)
+            this._indicator.setStopVisible(this._adhanPlaying);
+    }
+
+    // D-Bus methods used by the preferences window to test alerts and stop adhan.
+    // Names must match the D-Bus interface exactly (wrapJSObject does no case conversion).
+    TestNotification() {
+        this._notify(this._names.dhuhr, PrayTimes.formatTime(new Date(), this._use24h()), false);
+        return true;
+    }
+
+    TestAdhan() {
+        const path = this._expandPath(this._settings.get_string('adhan-file'));
+        if (!path || !Gio.File.new_for_path(path).query_exists(null))
+            return false;
+        this._playAdhan(path);
+        return this._adhanPlaying;
+    }
+
+    StopAdhan() {
+        const wasPlaying = this._adhanPlaying;
+        this._stopAdhan();
+        return wasPlaying;
+    }
+
+    IsAdhanPlaying() {
+        return this._adhanPlaying;
     }
 }

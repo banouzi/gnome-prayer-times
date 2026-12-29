@@ -5,5 +5,5 @@
   "shell-version": ["50"],
   "settings-schema": "org.gnome.shell.extensions.prayer-times",
   "url": "https://github.com/banouzi/gnome-prayer-times",
-  "version": 2
+  "version": 3
 }

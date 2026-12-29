@@ -209,22 +209,50 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
         fileRow.add_suffix(browse);
         adhanGroup.add(fileRow);
 
+        this._settings = settings;
         const volumeRow = new Adw.ActionRow({title: _('Volume')});
         const volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.05);
         volume.set_valign(Gtk.Align.CENTER);
         volume.set_size_request(160, -1);
-        settings.bind('adhan-volume', volume, 'value', Gio.SettingsBindFlags.DEFAULT);
-        volumeRow.add_suffix(volume);
+        volume.set_value(settings.get_double('adhan-volume'));
+        // Gtk.Scale has no 'value' property; the value lives on its adjustment.
+        settings.bind('adhan-volume', volume.get_adjustment(), 'value', Gio.SettingsBindFlags.DEFAULT);
+        const volumeLabel = new Gtk.Label({
+            label: `${Math.round(settings.get_double('adhan-volume') * 100)}%`,
+            valign: Gtk.Align.CENTER,
+        });
+        volumeLabel.set_size_request(42, -1);
+        // Live-apply slider drags to the test player immediately; the
+        // settings binding above drives the real (extension) player.
+        volume.get_adjustment().connect('value-changed', () => {
+            const value = Math.max(0, Math.min(1, volume.get_adjustment().value));
+            volumeLabel.label = `${Math.round(value * 100)}%`;
+            this._applyLocalVolume(value);
+        });
+        const volumeBox = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 6,
+            valign: Gtk.Align.CENTER,
+        });
+        volumeBox.append(volume);
+        volumeBox.append(volumeLabel);
+        volumeRow.add_suffix(volumeBox);
         adhanGroup.add(volumeRow);
 
         const testRow = new Adw.ActionRow({title: _('Test alerts')});
         const testNotify = new Gtk.Button({label: _('Notification'), valign: Gtk.Align.CENTER});
         testNotify.connect('clicked', () => this._testNotification(settings));
         const testAdhan = new Gtk.Button({label: _('Adhan'), valign: Gtk.Align.CENTER});
+        const stopAdhan = new Gtk.Button({label: _('Stop adhan'), valign: Gtk.Align.CENTER});
+        this._stopAdhanButton = stopAdhan;
         testAdhan.connect('clicked', () => this._testAdhan(settings));
+        stopAdhan.connect('clicked', () => this._stopAdhan());
+        window.connect('map', () => this._syncStopButton());
+        window.connect('close-request', () => this._stopAdhan());
         const buttons = new Gtk.Box({orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, valign: Gtk.Align.CENTER});
         buttons.append(testNotify);
         buttons.append(testAdhan);
+        buttons.append(stopAdhan);
         testRow.add_suffix(buttons);
         adhanGroup.add(testRow);
 
@@ -258,8 +286,40 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
         this._chooser = chooser;
     }
 
+    // Call the running extension if it exposes the D-Bus interface (i.e.
+    // after a fresh login loads the new extension.js). Returns the first
+    // out-arg, or null when unavailable — callers fall back to local playback.
+    _callExtension(method) {
+        try {
+            const connection = Gio.bus_get_sync(Gio.BusType.SESSION, null);
+            const result = connection.call_sync(
+                'org.gnome.Shell.Extensions.PrayerTimes',
+                '/org/gnome/Shell/Extensions/PrayerTimes',
+                'org.gnome.Shell.Extensions.PrayerTimes',
+                method,
+                null,
+                null,
+                Gio.DBusCallFlags.NONE,
+                5000,
+                null);
+            const unpacked = result ? result.deep_unpack() : null;
+            return Array.isArray(unpacked) ? (unpacked[0] ?? null) : unpacked;
+        } catch (error) {
+            return null;
+        }
+    }
+
+    _syncStopButton() {
+        if (!this._stopAdhanButton)
+            return;
+        const remotePlaying = this._callExtension('IsAdhanPlaying') === true;
+        this._stopAdhanButton.set_sensitive(remotePlaying || !!this._testPlayer);
+    }
+
     _expandPath(path) {
         const trimmed = (path ?? '').trim();
+        if (!trimmed)
+            return null;
         if (trimmed === '~')
             return GLib.get_home_dir();
         if (trimmed.startsWith('~/'))
@@ -268,49 +328,99 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
     }
 
     _testNotification(settings) {
-        const use24h = this._use24h(settings);
-        const times = this._compute(settings, new Date());
-        const body = _('Asr at %s').format(PrayTimes.formatTime(times.asr, use24h));
+        // Prefer the extension's own notification path when available.
+        if (this._callExtension('TestNotification') === true)
+            return;
+        // Fallback (extension still running old code): freedesktop Notify.
         try {
-            const proxy = new Gio.DBusProxy({
-                g_connection: Gio.bus_get_sync(Gio.BusType.SESSION, null),
-                g_name: 'org.freedesktop.Notifications',
-                g_object_path: '/org/freedesktop/Notifications',
-                g_interface_name: 'org.freedesktop.Notifications',
-            });
-            proxy.init_sync(null);
-            proxy.call_sync('Notify',
+            const times = this._compute(settings, new Date());
+            const use24h = this._use24h(settings);
+            const connection = Gio.bus_get_sync(Gio.BusType.SESSION, null);
+            connection.call_sync(
+                'org.freedesktop.Notifications',
+                '/org/freedesktop/Notifications',
+                'org.freedesktop.Notifications',
+                'Notify',
                 new GLib.Variant('(susssasa{sv}i)',
                     ['Prayer Times', 0, 'weather-clear-night-symbolic',
-                        _('Prayer Times test'), body, [], {}, 5000]),
-                Gio.DBusCallFlags.NONE, 5000, null);
+                        _('Prayer Times test'),
+                        _('Asr at %s').format(PrayTimes.formatTime(times.asr, use24h)),
+                        [], {}, 5000]),
+                null,
+                Gio.DBusCallFlags.NONE,
+                5000,
+                null);
         } catch (error) {
             console.error(`Prayer Times: test notification failed: ${error.message}`);
         }
     }
 
     _testAdhan(settings) {
+        // Stop anything already playing (local test or the extension's).
+        this._stopAdhan();
         const path = this._expandPath(settings.get_string('adhan-file'));
-        if (!path || !Gio.File.new_for_path(path).query_exists(null))
+        if (!path || !Gio.File.new_for_path(path).query_exists(null)) {
+            console.error(`Prayer Times: adhan file not found: ${settings.get_string('adhan-file')}`);
             return;
+        }
+        // Prefer the extension player once its D-Bus API is loaded: the
+        // volume slider then drives it via the settings 'changed' handler.
+        if (this._callExtension('TestAdhan') === true) {
+            this._syncStopButton();
+            return;
+        }
+        // Fallback: play locally in the prefs process.
         try {
             Gst.init(null);
             const player = Gst.ElementFactory.make('playbin', 'prayer-adhan-test');
+            if (!player)
+                return;
+            const bus = player.get_bus();
+            bus.add_signal_watch();
+            bus.connect('message::eos', () => this._stopLocalPlayer());
+            bus.connect('message::error', (_bus, message) => {
+                const [error] = message.parse_error();
+                console.error(`Prayer Times: test adhan failed: ${error.message}`);
+                this._stopLocalPlayer();
+            });
             player.set_property('uri', Gio.File.new_for_path(path).get_uri());
-            player.set_property('volume', settings.get_double('adhan-volume'));
-            player.connect('eos', () => {
-                player.set_state(Gst.State.NULL);
-                player.run_dispose();
-            });
-            player.connect('error', () => {
-                player.set_state(Gst.State.NULL);
-                player.run_dispose();
-            });
+            player.set_property('volume',
+                Math.max(0, Math.min(1, settings.get_double('adhan-volume'))));
             player.set_state(Gst.State.PLAYING);
             this._testPlayer = player;
+            this._testBus = bus;
+            this._syncStopButton();
         } catch (error) {
             console.error(`Prayer Times: test adhan failed: ${error.message}`);
+            this._stopLocalPlayer();
         }
+    }
+
+    _applyLocalVolume(value) {
+        if (this._testPlayer) {
+            this._testPlayer.set_property(
+                'volume', Math.max(0, Math.min(1, value)));
+        }
+        // The extension's player is driven by the GSettings binding; nothing to do here.
+    }
+
+    _stopLocalPlayer() {
+        if (this._testPlayer) {
+            this._testPlayer.set_state(Gst.State.NULL);
+            this._testBus?.remove_signal_watch();
+            this._testPlayer.run_dispose();
+            this._testPlayer = null;
+            this._testBus = null;
+        }
+        this._syncStopButton();
+    }
+
+    _stopAdhan() {
+        this._callExtension('StopAdhan');
+        if (this._testPlayer)
+            this._stopLocalPlayer();
+        else
+            this._syncStopButton();
     }
 
     _use24h(settings) {
