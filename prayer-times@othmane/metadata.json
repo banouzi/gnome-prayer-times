@@ -1,0 +1,8 @@
+{
+  "uuid": "prayer-times@othmane",
+  "name": "Prayer Times",
+  "description": "Show today's prayer times in the top bar, with countdown, desktop notifications and optional adhan playback. Calculations are fully offline.",
+  "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.prayer-times",
+  "version": 2
+}

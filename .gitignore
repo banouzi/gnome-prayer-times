@@ -1,0 +1,4 @@
+schemas/gschemas.compiled
+prayer-times@othmane/schemas/gschemas.compiled
+*.zip
+__pycache__/

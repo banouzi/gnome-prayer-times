@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.prayer-times" path="/org/gnome/shell/extensions/prayer-times/">
+    <key name="latitude" type="d">
+      <default>31.6342</default>
+      <summary>Latitude</summary>
+      <description>Calculation latitude in degrees (south is negative).</description>
+    </key>
+    <key name="longitude" type="d">
+      <default>-7.9999</default>
+      <summary>Longitude</summary>
+      <description>Calculation longitude in degrees (west is negative).</description>
+    </key>
+    <key name="location-name" type="s">
+      <default>'Marrakech'</default>
+      <summary>Location label</summary>
+      <description>Display name for your configured coordinates.</description>
+    </key>
+    <key name="method" type="s">
+      <default>'MWL'</default>
+      <summary>Calculation method</summary>
+      <description>Preset used for Fajr and Isha angles (MWL, ISNA, EGYPT, MAKKAH, KARACHI, TEHRAN, TURKEY, JAFARI, CUSTOM).</description>
+    </key>
+    <key name="fajr-angle" type="d">
+      <default>18.0</default>
+      <summary>Custom Fajr angle</summary>
+      <description>Sun altitude below horizon for Fajr, in degrees (used by the Custom method).</description>
+    </key>
+    <key name="isha-angle" type="d">
+      <default>17.0</default>
+      <summary>Custom Isha angle</summary>
+      <description>Sun altitude below horizon for Isha, in degrees (used by the Custom method).</description>
+    </key>
+    <key name="asr-school" type="s">
+      <default>'standard'</default>
+      <summary>Asr school</summary>
+      <description>Either 'standard' (Shafi'i, Maliki, Hanbali) or 'hanafi'.</description>
+    </key>
+    <key name="high-lat-rule" type="s">
+      <default>'seventh'</default>
+      <summary>High-latitude rule</summary>
+      <description>Fallback when Fajr or Isha sun angles are unreachable: 'seventh', 'middle' or 'angle'.</description>
+    </key>
+    <key name="time-format" type="s">
+      <default>'system'</default>
+      <summary>Time format</summary>
+      <description>'system' (follow GNOME clock format), '24h' or '12h'.</description>
+    </key>
+    <key name="show-countdown" type="b">
+      <default>true</default>
+      <summary>Show countdown in top bar</summary>
+      <description>Show time remaining until the next prayer instead of its clock time.</description>
+    </key>
+    <key name="notify" type="b">
+      <default>true</default>
+      <summary>Desktop notifications</summary>
+      <description>Show a notification when each prayer begins.</description>
+    </key>
+    <key name="notify-lead-minutes" type="i">
+      <default>0</default>
+      <summary>Notification lead time</summary>
+      <description>Minutes before the prayer to notify and play adhan (0 to 30).</description>
+    </key>
+    <key name="adhan-enabled" type="b">
+      <default>true</default>
+      <summary>Play adhan</summary>
+      <description>Play an audio file when the prayer alert fires.</description>
+    </key>
+    <key name="adhan-file" type="s">
+      <default>'~/Downloads/adhan.mp3'</default>
+      <summary>Adhan audio file</summary>
+      <description>Path to the adhan audio file (~ is expanded to your home directory).</description>
+    </key>
+    <key name="adhan-volume" type="d">
+      <default>0.85</default>
+      <summary>Adhan volume</summary>
+      <description>Playback volume from 0.0 to 1.0.</description>
+    </key>
+  </schema>
+</schemalist>

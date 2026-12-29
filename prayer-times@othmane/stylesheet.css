@@ -1,0 +1,21 @@
+.prayer-panel-box {
+    spacing: 6px;
+}
+
+.prayer-menu-header {
+    font-weight: bold;
+}
+
+.prayer-time-label {
+    padding-left: 2em;
+    font-feature-settings: "tnum";
+}
+
+.prayer-current {
+    font-weight: bold;
+    color: #62a0ea;
+}
+
+.prayer-next {
+    font-weight: bold;
+}
