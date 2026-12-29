@@ -13,7 +13,8 @@ rm -f "$STAGE/$UUID/schemas/gschemas.compiled"
 glib-compile-schemas "$STAGE/$UUID/schemas"
 
 echo "Packaging extension..."
-(cd "$STAGE" && zip -q -r "$BUNDLE" "$UUID")
+# Zip the folder contents at the root (standard gnome-extensions bundle layout).
+(cd "$STAGE/$UUID" && zip -q -r "$BUNDLE" .)
 
 echo "Installing $UUID..."
 gnome-extensions disable -q "$UUID" 2>/dev/null || true

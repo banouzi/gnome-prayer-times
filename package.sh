@@ -13,6 +13,7 @@ cp -r "$ROOT/$UUID" "$STAGE/$UUID"
 rm -f "$STAGE/$UUID/schemas/gschemas.compiled"
 find "$STAGE/$UUID" -depth -name '.*' -exec rm -rf {} +
 
-(cd "$STAGE" && zip -q -r "$OUT" "$UUID")
+# EGO expects extension.js/metadata.json at the zip root, not nested in the UUID folder.
+(cd "$STAGE/$UUID" && zip -q -r "$OUT" .)
 echo "Created $OUT"
 unzip -l "$OUT"
