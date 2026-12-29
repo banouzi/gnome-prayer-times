@@ -10,6 +10,10 @@ import * as PrayTimes from './praytimes.js';
 
 const METHOD_KEYS = Object.keys(PrayTimes.METHODS);
 
+const DBUS_BUS_NAME = 'org.gnome.shell.extensions.prayer_times';
+const DBUS_OBJECT_PATH = '/org/gnome/shell/extensions/prayer_times';
+const DBUS_INTERFACE_NAME = 'org.gnome.shell.extensions.prayer_times';
+
 // Translation functions may only be called once the preferences extension is loaded.
 const asrSchools = () => [
     {key: 'standard', label: _('Standard (Shafi\'i, Maliki, Hanbali)')},
@@ -286,90 +290,107 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
         this._chooser = chooser;
     }
 
-    // Call the running extension if it exposes the D-Bus interface (i.e.
-    // after a fresh login loads the new extension.js). Returns the first
-    // out-arg, or null when unavailable — callers fall back to local playback.
-    _callExtension(method) {
+    // Call the running extension asynchronously if it exposes the D-Bus
+    // interface (i.e. after a fresh login loads the new extension.js).
+    // Callback receives the first out-arg, or null when unavailable, in
+    // which case callers fall back to local playback/notification.
+    _callExtension(method, callback) {
         try {
-            const connection = Gio.bus_get_sync(Gio.BusType.SESSION, null);
-            const result = connection.call_sync(
-                'org.gnome.Shell.Extensions.PrayerTimes',
-                '/org/gnome/Shell/Extensions/PrayerTimes',
-                'org.gnome.Shell.Extensions.PrayerTimes',
+            this._dbusConnection ??= Gio.bus_get_sync(Gio.BusType.SESSION, null);
+            this._dbusConnection.call(
+                DBUS_BUS_NAME,
+                DBUS_OBJECT_PATH,
+                DBUS_INTERFACE_NAME,
                 method,
                 null,
                 null,
                 Gio.DBusCallFlags.NONE,
                 5000,
-                null);
-            const unpacked = result ? result.deep_unpack() : null;
-            return Array.isArray(unpacked) ? (unpacked[0] ?? null) : unpacked;
+                null,
+                (connection, result) => {
+                    try {
+                        const unpacked = connection.call_finish(result).deep_unpack();
+                        callback(Array.isArray(unpacked) ? (unpacked[0] ?? null) : unpacked);
+                    } catch (error) {
+                        callback(null);
+                    }
+                });
         } catch (error) {
-            return null;
+            callback(null);
         }
     }
 
     _syncStopButton() {
         if (!this._stopAdhanButton)
             return;
-        const remotePlaying = this._callExtension('IsAdhanPlaying') === true;
-        this._stopAdhanButton.set_sensitive(remotePlaying || !!this._testPlayer);
-    }
-
-    _expandPath(path) {
-        const trimmed = (path ?? '').trim();
-        if (!trimmed)
-            return null;
-        if (trimmed === '~')
-            return GLib.get_home_dir();
-        if (trimmed.startsWith('~/'))
-            return GLib.build_filenamev([GLib.get_home_dir(), trimmed.slice(2)]);
-        return trimmed;
+        this._stopAdhanButton.set_sensitive(!!this._testPlayer);
+        this._callExtension('IsAdhanPlaying', playing => {
+            if (playing === true)
+                this._stopAdhanButton.set_sensitive(true);
+        });
     }
 
     _testNotification(settings) {
         // Prefer the extension's own notification path when available.
-        if (this._callExtension('TestNotification') === true)
-            return;
-        // Fallback (extension still running old code): freedesktop Notify.
-        try {
-            const times = this._compute(settings, new Date());
-            const use24h = this._use24h(settings);
-            const connection = Gio.bus_get_sync(Gio.BusType.SESSION, null);
-            connection.call_sync(
-                'org.freedesktop.Notifications',
-                '/org/freedesktop/Notifications',
-                'org.freedesktop.Notifications',
-                'Notify',
-                new GLib.Variant('(susssasa{sv}i)',
-                    ['Prayer Times', 0, 'weather-clear-night-symbolic',
-                        _('Prayer Times test'),
-                        _('Asr at %s').format(PrayTimes.formatTime(times.asr, use24h)),
-                        [], {}, 5000]),
-                null,
-                Gio.DBusCallFlags.NONE,
-                5000,
-                null);
-        } catch (error) {
-            console.error(`Prayer Times: test notification failed: ${error.message}`);
-        }
+        this._callExtension('TestNotification', shown => {
+            if (shown === true)
+                return;
+            // Fallback (extension still running old code): freedesktop Notify.
+            try {
+                const times = PrayTimes.computeFromSettings(settings, new Date());
+                const use24h = this._use24h(settings);
+                const connection = this._dbusConnection ??
+                    Gio.bus_get_sync(Gio.BusType.SESSION, null);
+                this._dbusConnection = connection;
+                connection.call(
+                    'org.freedesktop.Notifications',
+                    '/org/freedesktop/Notifications',
+                    'org.freedesktop.Notifications',
+                    'Notify',
+                    new GLib.Variant('(susssasa{sv}i)',
+                        ['Prayer Times', 0, 'weather-clear-night-symbolic',
+                            _('Prayer Times test'),
+                            _('Asr at %s').format(PrayTimes.formatTime(times.asr, use24h)),
+                            [], {}, 5000]),
+                    null,
+                    Gio.DBusCallFlags.NONE,
+                    5000,
+                    null,
+                    (conn, result) => {
+                        try {
+                            conn.call_finish(result);
+                        } catch (error) {
+                            console.error(`Prayer Times: test notification failed: ${error.message}`);
+                        }
+                    });
+            } catch (error) {
+                console.error(`Prayer Times: test notification failed: ${error.message}`);
+            }
+        });
     }
 
     _testAdhan(settings) {
         // Stop anything already playing (local test or the extension's).
         this._stopAdhan();
-        const path = this._expandPath(settings.get_string('adhan-file'));
+        const path = PrayTimes.expandPath(
+            settings.get_string('adhan-file'), GLib.get_home_dir());
         if (!path || !Gio.File.new_for_path(path).query_exists(null)) {
             console.error(`Prayer Times: adhan file not found: ${settings.get_string('adhan-file')}`);
             return;
         }
         // Prefer the extension player once its D-Bus API is loaded: the
         // volume slider then drives it via the settings 'changed' handler.
-        if (this._callExtension('TestAdhan') === true) {
-            this._syncStopButton();
-            return;
-        }
-        // Fallback: play locally in the prefs process.
+        this._callExtension('TestAdhan', playing => {
+            if (playing === true) {
+                this._syncStopButton();
+                return;
+            }
+            // Fallback: play locally in the prefs process.
+            this._playLocalTestAdhan(settings, path);
+        });
+    }
+
+    _playLocalTestAdhan(settings, path) {
         try {
             Gst.init(null);
             const player = Gst.ElementFactory.make('playbin', 'prayer-adhan-test');
@@ -407,8 +428,7 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
     _stopLocalPlayer() {
         if (this._testPlayer) {
             this._testPlayer.set_state(Gst.State.NULL);
-            this._testBus?.remove_signal_watch();
-            this._testPlayer.run_dispose();
+            this._testBus.remove_signal_watch();
             this._testPlayer = null;
             this._testBus = null;
         }
@@ -416,7 +436,7 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
     }
 
     _stopAdhan() {
-        this._callExtension('StopAdhan');
+        this._callExtension('StopAdhan', () => this._syncStopButton());
         if (this._testPlayer)
             this._stopLocalPlayer();
         else
@@ -424,26 +444,12 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
     }
 
     _use24h(settings) {
-        const format = settings.get_string('time-format');
-        if (format === '24h')
-            return true;
-        if (format === '12h')
-            return false;
-        return new Gio.Settings({schema_id: 'org.gnome.desktop.interface'})
-            .get_string('clock-format') === '24h';
-    }
-
-    _compute(settings, date) {
-        return PrayTimes.computePrayerTimes({
-            lat: settings.get_double('latitude'),
-            lon: settings.get_double('longitude'),
-            date,
-            method: settings.get_string('method'),
-            fajrAngle: settings.get_double('fajr-angle'),
-            ishaAngle: settings.get_double('isha-angle'),
-            asrSchool: settings.get_string('asr-school'),
-            highLatRule: settings.get_string('high-lat-rule'),
+        this._interfaceSettings ??= new Gio.Settings({
+            schema_id: 'org.gnome.desktop.interface',
         });
+        return PrayTimes.is24HourFormat(
+            settings.get_string('time-format'),
+            this._interfaceSettings.get_string('clock-format'));
     }
 
     _prayerName(key) {
@@ -465,7 +471,7 @@ export default class PrayerTimesPreferences extends ExtensionPreferences {
         const use24h = this._use24h(settings);
         const valid = Number.isFinite(lat) && Number.isFinite(lon) &&
             Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
-        const times = valid ? this._compute(settings, new Date()) : {};
+        const times = valid ? PrayTimes.computeFromSettings(settings, new Date()) : {};
         for (const key of PrayTimes.PRAYER_KEYS)
             this._previewRows[key].label = valid
                 ? PrayTimes.formatTime(times[key], use24h)

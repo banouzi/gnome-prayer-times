@@ -18,11 +18,11 @@ const ICON_NAME = 'weather-clear-night-symbolic';
 const TICK_SECONDS = 15;
 const ALERT_WINDOW_MS = 90_000;
 
-const DBUS_BUS_NAME = 'org.gnome.Shell.Extensions.PrayerTimes';
-const DBUS_OBJECT_PATH = '/org/gnome/Shell/Extensions/PrayerTimes';
+const DBUS_BUS_NAME = 'org.gnome.shell.extensions.prayer_times';
+const DBUS_OBJECT_PATH = '/org/gnome/shell/extensions/prayer_times';
 const DBUS_INTERFACE = `
 <node>
-  <interface name="org.gnome.Shell.Extensions.PrayerTimes">
+  <interface name="org.gnome.shell.extensions.prayer_times">
     <method name="TestNotification">
       <arg type="b" name="shown" direction="out"/>
     </method>
@@ -40,8 +40,8 @@ const DBUS_INTERFACE = `
 
 const PrayerIndicator = GObject.registerClass(
 class PrayerIndicator extends PanelMenu.Button {
-    _init(extension, names) {
-        super._init(0.5, _('Prayer Times'));
+    constructor(extension, names) {
+        super(0.5, _('Prayer Times'));
         this._extension = extension;
         this._names = names;
 
@@ -195,8 +195,7 @@ export default class PrayerTimesExtension extends Extension {
         }
         this._stopAdhan();
         if (this._player) {
-            this._player.get_bus()?.remove_signal_watch();
-            this._player.run_dispose();
+            this._player.get_bus().remove_signal_watch();
             this._player = null;
         }
         if (this._notificationSource) {
@@ -209,7 +208,10 @@ export default class PrayerTimesExtension extends Extension {
         }
         this._interfaceSettings = null;
         this._settings = null;
-        this._fired = null;
+        if (this._fired) {
+            this._fired.clear();
+            this._fired = null;
+        }
     }
 
     refresh() {
@@ -218,7 +220,9 @@ export default class PrayerTimesExtension extends Extension {
 
         const lat = this._settings.get_double('latitude');
         const lon = this._settings.get_double('longitude');
-        const use24h = this._use24h();
+        const use24h = PrayTimes.is24HourFormat(
+            this._settings.get_string('time-format'),
+            this._interfaceSettings.get_string('clock-format'));
         const now = new Date();
 
         if (!Number.isFinite(lat) || !Number.isFinite(lon) ||
@@ -235,7 +239,7 @@ export default class PrayerTimesExtension extends Extension {
             return;
         }
 
-        const times = this._compute(now);
+        const times = PrayTimes.computeFromSettings(this._settings, now);
         let currentKey = null;
         let nextKey = null;
         let nextDate = null;
@@ -255,7 +259,7 @@ export default class PrayerTimesExtension extends Extension {
         // After the last prayer of the day, count down to tomorrow's Fajr.
         if (!nextKey) {
             const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12);
-            const nextTimes = this._compute(tomorrow);
+            const nextTimes = PrayTimes.computeFromSettings(this._settings, tomorrow);
             nextKey = 'fajr';
             nextDate = nextTimes.fajr;
         }
@@ -265,9 +269,9 @@ export default class PrayerTimesExtension extends Extension {
         let label;
         if (showCountdown) {
             const remaining = nextDate ? nextDate.getTime() - now.getTime() : 0;
-            label = `${name} in ${PrayTimes.formatCountdown(remaining)}`;
+            label = _('%s in %s').format(name, PrayTimes.formatCountdown(remaining));
         } else {
-            label = `${name} ${PrayTimes.formatTime(nextDate, use24h)}`;
+            label = _('%s %s').format(name, PrayTimes.formatTime(nextDate, use24h));
         }
 
         const location = this._settings.get_string('location-name').trim() ||
@@ -287,28 +291,6 @@ export default class PrayerTimesExtension extends Extension {
         });
 
         this._checkAlerts(times, now, use24h);
-    }
-
-    _compute(date) {
-        return PrayTimes.computePrayerTimes({
-            lat: this._settings.get_double('latitude'),
-            lon: this._settings.get_double('longitude'),
-            date,
-            method: this._settings.get_string('method'),
-            fajrAngle: this._settings.get_double('fajr-angle'),
-            ishaAngle: this._settings.get_double('isha-angle'),
-            asrSchool: this._settings.get_string('asr-school'),
-            highLatRule: this._settings.get_string('high-lat-rule'),
-        });
-    }
-
-    _use24h() {
-        const format = this._settings.get_string('time-format');
-        if (format === '24h')
-            return true;
-        if (format === '12h')
-            return false;
-        return this._interfaceSettings.get_string('clock-format') === '24h';
     }
 
     _checkAlerts(times, now, use24h) {
@@ -340,7 +322,8 @@ export default class PrayerTimesExtension extends Extension {
         const name = this._names[key];
         const time = PrayTimes.formatTime(date, use24h);
         const notify = this._settings.get_boolean('notify');
-        const adhanPath = this._expandPath(this._settings.get_string('adhan-file'));
+        const adhanPath = PrayTimes.expandPath(
+            this._settings.get_string('adhan-file'), GLib.get_home_dir());
         const adhanOn = this._settings.get_boolean('adhan-enabled') &&
             adhanPath !== null && Gio.File.new_for_path(adhanPath).query_exists(null);
 
@@ -369,17 +352,6 @@ export default class PrayerTimesExtension extends Extension {
         if (!adhanPlaying)
             notification.sound = new MessageTray.Sound(null, 'message-new-instant');
         this._notificationSource.addNotification(notification);
-    }
-
-    _expandPath(path) {
-        const trimmed = (path ?? '').trim();
-        if (!trimmed)
-            return null;
-        if (trimmed === '~')
-            return GLib.get_home_dir();
-        if (trimmed.startsWith('~/'))
-            return GLib.build_filenamev([GLib.get_home_dir(), trimmed.slice(2)]);
-        return trimmed;
     }
 
     _playAdhan(path) {
@@ -437,12 +409,16 @@ export default class PrayerTimesExtension extends Extension {
     // D-Bus methods used by the preferences window to test alerts and stop adhan.
     // Names must match the D-Bus interface exactly (wrapJSObject does no case conversion).
     TestNotification() {
-        this._notify(this._names.dhuhr, PrayTimes.formatTime(new Date(), this._use24h()), false);
+        const use24h = PrayTimes.is24HourFormat(
+            this._settings.get_string('time-format'),
+            this._interfaceSettings.get_string('clock-format'));
+        this._notify(this._names.dhuhr, PrayTimes.formatTime(new Date(), use24h), false);
         return true;
     }
 
     TestAdhan() {
-        const path = this._expandPath(this._settings.get_string('adhan-file'));
+        const path = PrayTimes.expandPath(
+            this._settings.get_string('adhan-file'), GLib.get_home_dir());
         if (!path || !Gio.File.new_for_path(path).query_exists(null))
             return false;
         this._playAdhan(path);

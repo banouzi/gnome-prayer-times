@@ -103,13 +103,13 @@ This produces `prayer-times@othmane.zip`, containing only the files needed by GN
 
 Publishing checklist:
 
-1. Bump `version` in `prayer-times@othmane/metadata.json` (`url` already points to this repository).
+1. Confirm `url` in `prayer-times@othmane/metadata.json` points to this repository (EGO sets the version itself, so `metadata.json` carries no `version` key).
 2. Run `./package.sh` and upload the generated zip.
 3. Upload `screenshot.png` (and optionally `screenshot-2.png`) as extension screenshots on the review page.
 4. Confirm the extension description, license, and Shell version (`50`) in the review form.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+GPL-2.0-or-later — see [LICENSE](LICENSE).
 
-The offline astronomical calculation is based on the standard method popularized by [PrayTimes.org](http://praytimes.org/) (Hamid Zarrabi-Zadeh, MIT license).
+The offline astronomical calculation in `prayer-times.js` is based on the standard method popularized by [PrayTimes.org](http://praytimes.org/) (Hamid Zarrabi-Zadeh, MIT license), with attribution preserved in the source file.

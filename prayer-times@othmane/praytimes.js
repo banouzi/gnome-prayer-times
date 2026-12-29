@@ -168,6 +168,44 @@ export function formatTime(date, use24h = true) {
     return `${hour}:${minute}${suffix}`;
 }
 
+// Expand a leading '~' in a user-supplied path. `homeDir` is passed in by
+// the caller (GLib.get_home_dir()) so this module stays UI/process agnostic.
+export function expandPath(path, homeDir) {
+    const trimmed = (path ?? '').trim();
+    if (!trimmed)
+        return null;
+    if (trimmed === '~')
+        return homeDir;
+    if (trimmed.startsWith('~/'))
+        return `${homeDir}/${trimmed.slice(2)}`;
+    return trimmed;
+}
+
+// Read the calculation settings from a Gio.Settings-like object and compute
+// prayer times. Shared by extension.js and prefs.js to avoid duplicated code.
+export function computeFromSettings(settings, date = new Date()) {
+    return computePrayerTimes({
+        lat: settings.get_double('latitude'),
+        lon: settings.get_double('longitude'),
+        date,
+        method: settings.get_string('method'),
+        fajrAngle: settings.get_double('fajr-angle'),
+        ishaAngle: settings.get_double('isha-angle'),
+        asrSchool: settings.get_string('asr-school'),
+        highLatRule: settings.get_string('high-lat-rule'),
+    });
+}
+
+// Resolve the effective 24h preference. `systemClockFormat` is the value of
+// org.gnome.desktop.interface clock-format ('24h' or '12h').
+export function is24HourFormat(format, systemClockFormat) {
+    if (format === '24h')
+        return true;
+    if (format === '12h')
+        return false;
+    return systemClockFormat === '24h';
+}
+
 export function formatCountdown(milliseconds) {
     const total = Math.max(0, Math.floor(milliseconds / 1000));
     const hours = Math.floor(total / 3600);
